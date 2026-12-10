@@ -1,0 +1,18 @@
+# Estado local do bundle (Databricks CLI)
+# Guarda o estado do deploy desta máquina. Outra pessoa que clonar o repo gera o próprio.
+.databricks/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Notebooks Jupyter abertos localmente
+.ipynb_checkpoints/
+
+# Segredos e variáveis de ambiente
+.env
+
+# Logs de diagnóstico (ex.: databricks bundle deploy --debug 2> deploy_debug.txt)
+*.log
+*_debug.txt
