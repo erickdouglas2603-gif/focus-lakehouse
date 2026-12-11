@@ -63,8 +63,58 @@ A maior janela mensal do Focus teve 1.150 registros, cerca de 11,5% do limite de
 
 **Execução incremental seguinte:** marca d'água em 04/12/2026, janela pedida de 05/12 a 10/12, 1 chamada à API, 0 registros novos, nenhuma versão nova na Bronze.
 
-<!-- Preencher com os números do notebook 03_silver (conferências e diagnóstico) e do 04_gold -->
-**Silver e Gold:** _a preencher com os números medidos._
+**Silver (conferência contra a Bronze)**
+
+| Tabela | Na Bronze | Na Silver | Rejeitadas (R1) | Bate? |
+|---|---|---|---|---|
+| `silver.expectativas` | 83.232 chaves distintas | 83.232 | 0 | Sim |
+| `silver.ipca_realizado` | 82 meses distintos | 82 | n/a | Sim |
+
+**Idempotência:** reprocessar a Bronze inteira pelo mesmo `MERGE` resultou em `num_affected_rows = 0` nas duas tabelas (83.232 e 82 linhas antes e depois). Uma segunda execução do streaming, sem linha nova na Bronze, gravou 0 linhas.
+
+**Data quality, com o dado que justificou cada regra**
+
+| Regra | Violações | Leitura |
+|---|---|---|
+| R1 · estatística fora do intervalo | 0 | A regra fica como proteção: nenhuma linha incoerente no histórico |
+| R2 · menos de 20 respondentes | 465 (195 na base 0, 270 na base 1) | O limite fica abaixo do percentil 1% das duas bases (33 e 22 respondentes), então marca só a cauda extrema. Mínimo observado: 2 respondentes |
+| R3 · chave nula ou data inválida | 0 | Contrato da API preservado |
+| R4 · mês faltando no IPCA | 0 | 82 meses de jan/2020 a out/2026, 82 esperados |
+
+**O que a análise mostrou e não virou regra**
+
+- **Horizonte negativo existe:** 1.014 linhas com `horizonte_meses = -1`, ou seja, previsões para o mês anterior, feitas antes de o IBGE divulgar o IPCA. É comportamento esperado.
+- **Horizonte vai até 24 meses** à frente.
+- **Linhas por dia:** 1.476 dias com 50 linhas (25 meses previstos × 2 bases) e 262 dias com 36 linhas (18 meses × 2 bases). 1.476 × 50 + 262 × 36 = 83.232, o total exato. É uma diferença de cobertura de horizonte entre os dias, não um erro.
+
+**Gold (conferência contra a Silver)**
+
+| Tabela | Esperado da Silver | Na Gold | Bate? |
+|---|---|---|---|
+| `gold.erro_previsao_por_horizonte` | 1.748 previsões | 1.748 | Sim |
+| `gold.incerteza_do_mercado` | 1.092 previsões | 1.092 | Sim |
+
+## Resposta: quanto o mercado erra
+
+Erro da mediana do Focus contra o IPCA realizado, em pontos percentuais do IPCA mensal (jan/2020 a out/2026, base de 30 dias, última pesquisa de cada mês):
+
+| Horizonte (meses antes) | Previsões | Erro médio | Erro absoluto médio |
+|---|---|---|---|
+| -1 (mês já encerrado, antes da divulgação) | 82 | -0,0198 | 0,0764 |
+| 0 (o próprio mês) | 82 | -0,0287 | 0,0898 |
+| 1 | 81 | -0,0768 | 0,2145 |
+| 2 | 80 | -0,0793 | 0,2887 |
+| 3 | 79 | -0,0979 | 0,3086 |
+| 6 | 76 | -0,1432 | 0,3225 |
+| 12 | 70 | -0,1444 | 0,3083 |
+| 17 | 65 | -0,1587 | 0,3085 |
+
+- **Sim, o erro diminui à medida que o mês se aproxima, mas só nos últimos meses.** O erro absoluto fica estável em torno de 0,31 a 0,32 entre 3 e 17 meses antes, cai para 0,21 a um mês, e para cerca de 0,08 a 0,09 no próprio mês e no mês anterior à divulgação.
+- **O mercado subestimou a inflação no período:** o erro médio é negativo em todos os horizontes, e mais negativo quanto mais longe (de -0,03 no próprio mês a cerca de -0,15 a partir de 6 meses).
+
+**Ressalva (viés de composição).** Cada horizonte compara um conjunto diferente de meses previstos. Nos horizontes de 18 a 24 meses o número de previsões cai (52 a 46), porque em 262 dias o Focus só trazia previsões até 17 meses à frente, e o erro absoluto aparece menor (cerca de 0,20). Isso reflete outros meses no denominador, não uma previsão melhor a longo prazo. Por isso a conclusão acima usa os horizontes de -1 a 17, com amostras parecidas (82 a 65 previsões).
+
+**Incerteza:** para o horizonte de 12 meses, quatro dos dez meses de maior desvio padrão entre as previsões estão em 2022.
 
 ## Como rodar
 
@@ -78,6 +128,8 @@ databricks bundle run focus_lakehouse -p lakehouse --params extrair=nao # recarr
 ```
 
 O Job tem 6 tasks: `setup` → `bronze_focus` e `bronze_sgs` (em paralelo) → `silver_expectativas` e `silver_ipca_realizado` (em paralelo, tabelas diferentes) → `gold`.
+
+Execução completa pelo bundle em 10/12/2026 (`--params extrair=nao`): as 6 tasks terminaram com sucesso, cada uma entre 21 e 30 segundos.
 
 ## Estrutura do repositório
 
