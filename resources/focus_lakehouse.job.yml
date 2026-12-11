@@ -1,0 +1,72 @@
+# Pipeline medalhão: setup -> Bronze (Focus e SGS) -> Silver -> Gold.
+# Sem cluster definido: as tasks rodam em serverless.
+resources:
+  jobs:
+    focus_lakehouse:
+      name: focus_lakehouse
+
+      # Duas execuções ao mesmo tempo = dois MERGE na mesma tabela Silver.
+      max_concurrent_runs: 1
+
+      # Diário. O Focus publica em lote semanal e o SGS uma vez por mês: na maioria
+      # dos dias a marca d'água não encontra nada novo e nada é gravado.
+      schedule:
+        quartz_cron_expression: "0 0 9 * * ?"
+        timezone_id: America/Sao_Paulo
+
+      # Parâmetros do Job: chegam a todas as tasks e podem ser trocados a cada
+      # execução, sem editar código nem refazer o deploy:
+      #   databricks bundle run focus_lakehouse -p lakehouse --params extrair=nao
+      parameters:
+        - name: data_inicial     # início do histórico, usado só na carga inicial (Bronze vazia)
+          default: "2020-01-01"
+        - name: extrair          # "nao" recarrega a Bronze a partir da landing, sem chamar as APIs
+          default: "sim"
+
+      tasks:
+        # ---------- Estrutura: catálogo, schemas e volumes (idempotente) ----------
+        - task_key: setup
+          notebook_task:
+            notebook_path: ../notebooks/01_setup_catalogo.ipynb
+
+        # ---------- Bronze: as duas fontes em paralelo (landing, checkpoint e tabela próprios) ----------
+        - task_key: bronze_focus
+          depends_on:
+            - task_key: setup
+          notebook_task:
+            notebook_path: ../notebooks/02_bronze_ingestao.ipynb
+            base_parameters:
+              fonte: focus
+
+        - task_key: bronze_sgs
+          depends_on:
+            - task_key: setup
+          notebook_task:
+            notebook_path: ../notebooks/02_bronze_ingestao.ipynb
+            base_parameters:
+              fonte: sgs
+
+        # ---------- Silver: em paralelo, porque escrevem em tabelas diferentes ----------
+        - task_key: silver_expectativas
+          depends_on:
+            - task_key: bronze_focus
+          notebook_task:
+            notebook_path: ../notebooks/03_silver.py
+            base_parameters:
+              fonte: focus
+
+        - task_key: silver_ipca_realizado
+          depends_on:
+            - task_key: bronze_sgs
+          notebook_task:
+            notebook_path: ../notebooks/03_silver.py
+            base_parameters:
+              fonte: sgs
+
+        # ---------- Gold: cruza as duas fontes, depois das duas Silver ----------
+        - task_key: gold
+          depends_on:
+            - task_key: silver_expectativas
+            - task_key: silver_ipca_realizado
+          notebook_task:
+            notebook_path: ../notebooks/04_gold.py
