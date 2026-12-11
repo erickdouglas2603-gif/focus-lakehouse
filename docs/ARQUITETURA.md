@@ -160,10 +160,12 @@ Responde à pergunta secundária: quando os analistas mais discordaram entre si.
 O pipeline é um Job descrito num Databricks Asset Bundle (`databricks.yml` + `resources/`), versionado neste repositório e publicado com `databricks bundle deploy`.
 
 ```
-bronze_focus ──► silver_expectativas ──┐
-                                       ├──► gold
-bronze_sgs   ──► silver_ipca_realizado ┘
+         ┌──► bronze_focus ──► silver_expectativas ──┐
+setup ───┤                                           ├──► gold
+         └──► bronze_sgs   ──► silver_ipca_realizado ┘
 ```
+
+- **`setup` primeiro:** garante catálogo, schemas e volumes com `IF NOT EXISTS`. Custa alguns segundos por execução e faz o pipeline funcionar num workspace novo.
 
 - **Bronzes em paralelo:** cada fonte tem a sua landing, o seu checkpoint e a sua tabela.
 - **Silvers em paralelo:** escrevem em tabelas diferentes, então não há conflito de `MERGE` concorrente.
@@ -172,6 +174,6 @@ bronze_sgs   ──► silver_ipca_realizado ┘
 
 **Parâmetros do Job** (escolhidos a cada execução, sem novo deploy): `data_inicial` e `extrair`. A `fonte` é fixa em cada task.
 
-**Agendamento:** diário. O SGS só publica o IPCA uma vez por mês, então na maioria dos dias a task dele não encontra nada novo e termina sem gravar nada. Esse é o comportamento esperado da marca d'água.
+**Agendamento:** diário. O SGS só publica o IPCA uma vez por mês, e o Focus publica em lote semanal (em 10/12/2026, o último dado disponível era de 04/12). Na maioria dos dias a marca d'água não encontra nada novo e nada é gravado. Esse é o comportamento esperado.
 
 **Ambiente:** target `dev` em `mode: development`, compute serverless e host do workspace vindo do perfil da CLI, fora do repositório.

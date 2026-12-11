@@ -1,0 +1,23 @@
+# Databricks Asset Bundle · focus-lakehouse
+# O host do workspace NÃO fica aqui: vem do perfil da CLI (-p lakehouse),
+# então o repositório pode ser público sem expor o endereço do workspace.
+
+bundle:
+  name: focus_lakehouse
+
+include:
+  - resources/*.yml
+
+# O deploy leva só o que o Job executa
+sync:
+  exclude:
+    - docs/**
+
+targets:
+  dev:
+    # Recursos ganham o prefixo "[dev <usuário>]", schedules ficam pausados
+    # e o deploy vai para a pasta do usuário.
+    # Só existe o target dev: o Free Edition tem um único workspace e um único
+    # catálogo (inflacao). Um target "prod" escreveria nas mesmas tabelas.
+    mode: development
+    default: true
