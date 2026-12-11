@@ -116,20 +116,110 @@ Erro da mediana do Focus contra o IPCA realizado, em pontos percentuais do IPCA 
 
 **Incerteza:** para o horizonte de 12 meses, quatro dos dez meses de maior desvio padrão entre as previsões estão em 2022.
 
-## Como rodar
+## Como rodar (só pelo navegador, em 5 minutos)
 
-Pré-requisitos: Databricks CLI autenticada num perfil (aqui, `lakehouse`).
+Você precisa de um workspace Databricks (o Free Edition serve). Não precisa de chave de API, de terminal nem de nada instalado no computador.
 
-```bash
-databricks bundle validate -p lakehouse
-databricks bundle deploy   -p lakehouse
-databricks bundle run focus_lakehouse -p lakehouse                      # padrão: extrair=sim
-databricks bundle run focus_lakehouse -p lakehouse --params extrair=nao # recarrega sem chamar as APIs
+### 1. Clone o repositório dentro do Databricks
+
+1. No menu lateral, clique em **Workspace**.
+2. Abra a sua pasta: **Users → seu e-mail**.
+3. Clique em **Create → Git folder**.
+4. Em **Git repository URL**, cole:
+   ```
+   https://github.com/erickdouglas2603-gif/focus-lakehouse
+   ```
+5. Clique em **Create Git folder**.
+
+A pasta `focus-lakehouse` aparece com os notebooks, o `databricks.yml` e a pasta `resources`.
+
+### 2. Publique o Job
+
+1. Dentro da pasta `focus-lakehouse`, abra o arquivo **`databricks.yml`**.
+2. O Databricks reconhece o projeto como um bundle e mostra o painel de deploy (ícone de foguete 🚀, com o nome `focus_lakehouse`).
+3. Clique em **Deploy** e espere terminar.
+
+Isso cria o Job `[dev seu_nome] focus_lakehouse`. O deploy **não executa** nada.
+
+### 3. Rode o pipeline
+
+1. No mesmo painel do bundle, em **Resources**, clique em **Run** ao lado do job `focus_lakehouse`.
+   Ou: menu lateral **Jobs & Pipelines → `[dev seu_nome] focus_lakehouse` → Run now**.
+2. Clique na execução para acompanhar o grafo.
+
+Na primeira vez, o pipeline cria o catálogo `inflacao` e baixa o histórico desde 2020 (84 chamadas ao Focus, uma por mês), então leva alguns minutos. No fim, as 6 tasks ficam verdes:
+
+```
+         ┌──► bronze_focus ──► silver_expectativas ──┐
+setup ───┤                                           ├──► gold
+         └──► bronze_sgs   ──► silver_ipca_realizado ┘
 ```
 
-O Job tem 6 tasks: `setup` → `bronze_focus` e `bronze_sgs` (em paralelo) → `silver_expectativas` e `silver_ipca_realizado` (em paralelo, tabelas diferentes) → `gold`.
+### Alternativa: rodar os notebooks à mão, sem o Job
 
-Execução completa pelo bundle em 10/12/2026 (`--params extrair=nao`): as 6 tasks terminaram com sucesso, cada uma entre 21 e 30 segundos.
+Se preferir não usar o bundle, abra os notebooks da pasta `notebooks/` nesta ordem e clique em **Run all** em cada um. Os parâmetros ficam no painel lateral de parâmetros do notebook:
+
+| Ordem | Notebook | Parâmetros |
+|---|---|---|
+| 1 | `01_setup_catalogo` | nenhum |
+| 2 | `02_bronze_ingestao` | `fonte = focus` |
+| 3 | `02_bronze_ingestao` | `fonte = sgs` |
+| 4 | `03_silver` | `fonte = focus` |
+| 5 | `03_silver` | `fonte = sgs` |
+| 6 | `04_gold` | nenhum |
+
+No `03_silver`, `diagnostico = sim` mostra a análise do dado e a prova de idempotência.
+
+### 4. Veja a resposta
+
+No Databricks, abra o **SQL Editor** e rode:
+
+```sql
+-- Quanto o mercado erra, por horizonte (meses antes do mês previsto)
+SELECT horizonte_meses, previsoes, erro_medio, erro_absoluto_medio
+FROM inflacao.gold.erro_previsao_por_horizonte
+ORDER BY horizonte_meses;
+
+-- Quando o mercado mais discordou (previsões feitas 12 meses antes)
+SELECT mes_pesquisa, desvio_padrao_medio, amplitude_media, respondentes_medio
+FROM inflacao.gold.incerteza_do_mercado
+WHERE horizonte_meses = 12
+ORDER BY desvio_padrao_medio DESC
+LIMIT 10;
+```
+
+### 5. (Opcional) Veja a carga incremental funcionando
+
+Rode o pipeline de novo (**Run now** no Job).
+
+Agora a extração começa do dia seguinte à última data carregada (a marca d'água), e não de 2020. Se o Banco Central não publicou nada novo, nenhum dado é gravado. Para recarregar a partir dos arquivos já baixados, sem chamar as APIs, use **Run now with different parameters** e coloque `extrair = nao`.
+
+### 6. (Opcional) Apague tudo
+
+Apague o Job em **Jobs & Pipelines** (⋮ → Delete) e a pasta `focus-lakehouse` do Workspace. Depois, no SQL Editor, apague as tabelas e os arquivos baixados (**não tem volta**):
+
+```sql
+DROP CATALOG inflacao CASCADE;
+```
+
+### Se der erro
+
+| Mensagem | O que fazer |
+|---|---|
+| `ReadTimeout` ou `503` na task de Bronze | A API do Banco Central ficou lenta. O notebook já tenta de novo sozinho; se mesmo assim falhar, rode o Job de novo: a marca d'água continua de onde parou |
+| O Git folder pede credencial ao clonar | Em **Settings → Linked accounts → Git integration**, adicione uma credencial GitHub (um token com acesso só de leitura basta) |
+
+### Pelo terminal (Databricks CLI), para quem prefere
+
+```bash
+databricks auth login --host https://<seu-workspace>.cloud.databricks.com --profile lakehouse
+git clone https://github.com/erickdouglas2603-gif/focus-lakehouse.git
+cd focus-lakehouse
+databricks bundle validate -p lakehouse
+databricks bundle deploy   -p lakehouse
+databricks bundle run focus_lakehouse -p lakehouse                       # padrão: extrair=sim
+databricks bundle run focus_lakehouse -p lakehouse --params extrair=nao  # recarrega sem chamar as APIs
+```
 
 ## Estrutura do repositório
 
